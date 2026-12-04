@@ -20,6 +20,7 @@
 package com.amazonaws.athena.connectors.cloudwatch;
 
 import com.amazonaws.athena.connector.lambda.ThrottlingInvoker;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connectors.cloudwatch.qpt.CloudwatchQueryPassthrough;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,6 +30,8 @@ import software.amazon.awssdk.services.cloudwatchlogs.model.GetQueryResultsRespo
 import software.amazon.awssdk.services.cloudwatchlogs.model.QueryStatus;
 import software.amazon.awssdk.services.cloudwatchlogs.model.StartQueryRequest;
 import software.amazon.awssdk.services.cloudwatchlogs.model.StartQueryResponse;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -81,7 +84,8 @@ public final class CloudwatchUtils
             Instant currentTime = Instant.now();
             long elapsedMinutes = ChronoUnit.MINUTES.between(startTime, currentTime);
             if (elapsedMinutes >= RESULT_TIMEOUT) {
-                throw new RuntimeException("Query execution timeout exceeded.");
+                throw new AthenaConnectorException("Query execution timeout exceeded.",
+                        ErrorDetails.builder().errorCode(FederationSourceErrorCode.OPERATION_TIMEOUT_EXCEPTION.toString()).build());
             }
         } while (!status.equals(QueryStatus.COMPLETE));
 

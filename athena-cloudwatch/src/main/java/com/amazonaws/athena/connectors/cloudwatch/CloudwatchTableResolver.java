@@ -21,9 +21,11 @@ package com.amazonaws.athena.connectors.cloudwatch;
 
 import com.amazonaws.athena.connector.lambda.ThrottlingInvoker;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient;
@@ -33,6 +35,8 @@ import software.amazon.awssdk.services.cloudwatchlogs.model.DescribeLogStreamsRe
 import software.amazon.awssdk.services.cloudwatchlogs.model.DescribeLogStreamsResponse;
 import software.amazon.awssdk.services.cloudwatchlogs.model.LogGroup;
 import software.amazon.awssdk.services.cloudwatchlogs.model.LogStream;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
@@ -139,7 +143,7 @@ public class CloudwatchTableResolver
         while (validateTableResponse.nextToken() != null);
 
         //We could not find a match
-        throw new IllegalArgumentException("No such table " + logGroup + " " + logStream);
+        throw entityNotFound("No such table " + logGroup + " " + logStream);
     }
 
     /**
@@ -212,7 +216,7 @@ public class CloudwatchTableResolver
         while (validateSchemaResponse.nextToken() != null);
 
         //We could not find a match
-        throw new IllegalArgumentException("No such schema " + schemaName);
+        throw entityNotFound("No such schema " + schemaName);
     }
 
     /**
@@ -252,12 +256,15 @@ public class CloudwatchTableResolver
         try {
             actual = tableCache.get(new TableName(actualSchema, tableName.getTableName()));
             if (actual == null) {
-                throw new IllegalArgumentException("Unknown table[" + tableName + "]");
+                throw entityNotFound("Unknown table[" + tableName + "]");
             }
             return actual;
         }
         catch (ExecutionException ex) {
-            throw new RuntimeException("Exception while attempting to validate table " + tableName, ex);
+            throw loadFailure("Exception while attempting to validate table " + tableName, ex);
+        }
+        catch (UncheckedExecutionException ex) {
+            throw unwrapLoadFailure(ex);
         }
     }
 
@@ -275,13 +282,43 @@ public class CloudwatchTableResolver
         try {
             actual = schemaCache.get(schema);
             if (actual == null) {
-                throw new IllegalArgumentException("Unknown schema[" + schema + "]");
+                throw entityNotFound("Unknown schema[" + schema + "]");
             }
 
             return actual;
         }
         catch (ExecutionException ex) {
-            throw new RuntimeException("Exception while attempting to validate schema " + schema, ex);
+            throw loadFailure("Exception while attempting to validate schema " + schema, ex);
         }
+        catch (UncheckedExecutionException ex) {
+            throw unwrapLoadFailure(ex);
+        }
+    }
+
+    private static AthenaConnectorException entityNotFound(String message)
+    {
+        return new AthenaConnectorException(message,
+                ErrorDetails.builder().errorCode(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString()).build());
+    }
+
+    /**
+     * A checked failure while loading. The loader only declares it for signature reasons, so it is reported as an
+     * internal service error.
+     */
+    private static AthenaConnectorException loadFailure(String message, ExecutionException ex)
+    {
+        return new AthenaConnectorException(message, ex,
+                ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
+    }
+
+    /**
+     * Guava wraps unchecked loader failures. Rethrow the classified exception itself so Athena sees its code.
+     */
+    private static RuntimeException unwrapLoadFailure(UncheckedExecutionException ex)
+    {
+        if (ex.getCause() instanceof AthenaConnectorException) {
+            return (AthenaConnectorException) ex.getCause();
+        }
+        return ex;
     }
 }

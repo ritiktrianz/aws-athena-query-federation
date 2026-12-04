@@ -21,6 +21,7 @@ package com.amazonaws.athena.connectors.cloudwatch;
 
 import com.amazonaws.athena.connector.lambda.ThrottlingInvoker;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -34,11 +35,13 @@ import software.amazon.awssdk.services.cloudwatchlogs.model.DescribeLogStreamsRe
 import software.amazon.awssdk.services.cloudwatchlogs.model.DescribeLogStreamsResponse;
 import software.amazon.awssdk.services.cloudwatchlogs.model.LogGroup;
 import software.amazon.awssdk.services.cloudwatchlogs.model.LogStream;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import com.google.common.util.concurrent.UncheckedExecutionException;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 
 import static org.junit.Assert.assertEquals;
@@ -124,10 +127,10 @@ public class CloudwatchTableResolverTest {
             doReturn(DescribeLogGroupsResponse.builder().build())
                 .when(mockAwsLogs).describeLogGroups(any(DescribeLogGroupsRequest.class));
             resolver.validateSchema("non-existent-schema");
-            fail("Expected UncheckedExecutionException to be thrown");
-        } catch (UncheckedExecutionException e) {
-            assertThat(e.getCause()).isInstanceOf(IllegalArgumentException.class);
-            assertThat(e.getCause().getMessage()).contains(NO_SUCH_SCHEMA_MESSAGE);
+            fail("Expected AthenaConnectorException to be thrown");
+        } catch (AthenaConnectorException e) {
+            assertThat(e.getErrorDetails().errorCode()).isEqualTo(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString());
+            assertThat(e.getMessage()).contains(NO_SUCH_SCHEMA_MESSAGE);
         }
     }
 
@@ -142,10 +145,53 @@ public class CloudwatchTableResolverTest {
         doReturn(DescribeLogStreamsResponse.builder().build())
                 .when(mockAwsLogs).describeLogStreams(any(DescribeLogStreamsRequest.class));
             resolver.validateTable(new TableName(TEST_LOG_GROUP, "non-existent-stream"));
+            fail("Expected AthenaConnectorException to be thrown");
+        } catch (AthenaConnectorException e) {
+            assertThat(e.getErrorDetails().errorCode()).isEqualTo(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString());
+            assertThat(e.getMessage()).contains("No such table");
+        }
+    }
+
+    @Test
+    public void validateSchema_whenLoaderThrowsCheckedException_throwsInternalServiceWithCause() throws TimeoutException {
+        Mockito.doThrow(new TimeoutException("throttled")).when(mockInvoker).invoke(Mockito.any());
+        try {
+            resolver.validateSchema(TEST_LOG_GROUP);
+            fail("Expected AthenaConnectorException to be thrown");
+        } catch (AthenaConnectorException e) {
+            assertThat(e.getErrorDetails().errorCode()).isEqualTo(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString());
+            assertThat(e.getCause()).isInstanceOf(ExecutionException.class);
+            assertThat(e.getCause().getCause()).isInstanceOf(TimeoutException.class);
+        }
+    }
+
+    @Test
+    public void validateTable_whenLoaderThrowsCheckedException_throwsInternalServiceWithCause() throws TimeoutException {
+        doReturn(DescribeLogGroupsResponse.builder()
+                .logGroups(LogGroup.builder().logGroupName(TEST_LOG_GROUP).build())
+                .build())
+                .when(mockAwsLogs).describeLogGroups(any(DescribeLogGroupsRequest.class));
+        // Resolve the schema first so the timeout happens on the table lookup.
+        resolver.validateSchema(TEST_LOG_GROUP);
+        Mockito.doThrow(new TimeoutException("throttled")).when(mockInvoker).invoke(Mockito.any());
+        try {
+            resolver.validateTable(new TableName(TEST_LOG_GROUP, ACTUAL_LOG_STREAM));
+            fail("Expected AthenaConnectorException to be thrown");
+        } catch (AthenaConnectorException e) {
+            assertThat(e.getErrorDetails().errorCode()).isEqualTo(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString());
+            assertThat(e.getCause()).isInstanceOf(ExecutionException.class);
+        }
+    }
+
+    @Test
+    public void validateSchema_whenLoaderThrowsUnclassifiedException_rethrowsUncheckedExecutionException() {
+        Mockito.doThrow(new IllegalStateException("boom"))
+                .when(mockAwsLogs).describeLogGroups(any(DescribeLogGroupsRequest.class));
+        try {
+            resolver.validateSchema(TEST_LOG_GROUP);
             fail("Expected UncheckedExecutionException to be thrown");
         } catch (UncheckedExecutionException e) {
-            assertThat(e.getCause()).isInstanceOf(IllegalArgumentException.class);
-            assertThat(e.getCause().getMessage()).contains("No such table");
+            assertThat(e.getCause()).isInstanceOf(IllegalStateException.class);
         }
     }
 
@@ -179,10 +225,10 @@ public class CloudwatchTableResolverTest {
 
             try {
                 resolver.validateSchema(TEST_LOG_GROUP);
-                fail("Expected UncheckedExecutionException to be thrown");
-            } catch (UncheckedExecutionException e) {
-                assertThat(e.getCause()).isInstanceOf(IllegalArgumentException.class);
-                assertThat(e.getCause().getMessage()).contains(NO_SUCH_SCHEMA_MESSAGE);
+                fail("Expected AthenaConnectorException to be thrown");
+            } catch (AthenaConnectorException e) {
+                assertThat(e.getErrorDetails().errorCode()).isEqualTo(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString());
+                assertThat(e.getMessage()).contains(NO_SUCH_SCHEMA_MESSAGE);
             }
 
             String result = resolver.validateSchema(GROUP_15);

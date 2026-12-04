@@ -20,11 +20,18 @@
 package com.amazonaws.athena.connectors.cloudwatch;
 
 import com.amazonaws.athena.connector.lambda.connection.EnvironmentProperties;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.handlers.CompositeHandler;
+import software.amazon.awssdk.services.cloudwatchlogs.model.CloudWatchLogsException;
+import software.amazon.awssdk.services.cloudwatchlogs.model.ResourceNotFoundException;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 
 /**
  * Boilerplate composite handler that allows us to use a single Lambda function for both
  * Metadata and Data. In this case we just compose CloudwatchMetadataHandler and CloudwatchRecordHandler.
+ * It also classifies AWS CloudWatch Logs failures so that Athena reports the error category
+ * instead of a generic runtime failure.
  */
 public class CloudwatchCompositeHandler
         extends CompositeHandler
@@ -32,5 +39,62 @@ public class CloudwatchCompositeHandler
     public CloudwatchCompositeHandler()
     {
         super(new CloudwatchMetadataHandler(new EnvironmentProperties().createEnvironment()), new CloudwatchRecordHandler(new EnvironmentProperties().createEnvironment()));
+    }
+
+    @Override
+    public Exception handleException(Exception e)
+    {
+        return handleCloudwatchException(super.handleException(e));
+    }
+
+    /**
+     * Classifies the first cause in the chain that maps to a known error code. Exceptions that are already
+     * classified are returned unchanged.
+     *
+     * @param e the exception raised while handling a request.
+     * @return a classified AthenaConnectorException, or the original exception if no mapping applies.
+     */
+    public static Exception handleCloudwatchException(Exception e)
+    {
+        if (e instanceof AthenaConnectorException) {
+            return e;
+        }
+        for (Throwable current = e; current != null; current = current.getCause()) {
+            FederationSourceErrorCode errorCode = classify(current);
+            if (errorCode != null) {
+                String message = current.getMessage() != null ? current.getMessage() : current.getClass().getSimpleName();
+                return new AthenaConnectorException(message, e, ErrorDetails.builder()
+                        .errorCode(errorCode.toString())
+                        .build());
+            }
+        }
+        return e;
+    }
+
+    private static FederationSourceErrorCode classify(Throwable t)
+    {
+        if (t instanceof ResourceNotFoundException) {
+            return FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION;
+        }
+        if (t instanceof CloudWatchLogsException) {
+            return classifyAwsError((CloudWatchLogsException) t);
+        }
+        return null;
+    }
+
+    /**
+     * Classifies by AWS error code only. The HTTP status is not used, because CloudWatch Logs can return
+     * throttling with HTTP 400.
+     */
+    private static FederationSourceErrorCode classifyAwsError(CloudWatchLogsException e)
+    {
+        String code = e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : null;
+        if ("AccessDeniedException".equals(code)) {
+            return FederationSourceErrorCode.ACCESS_DENIED_EXCEPTION;
+        }
+        if ("ThrottlingException".equals(code)) {
+            return FederationSourceErrorCode.THROTTLING_EXCEPTION;
+        }
+        return null;
     }
 }

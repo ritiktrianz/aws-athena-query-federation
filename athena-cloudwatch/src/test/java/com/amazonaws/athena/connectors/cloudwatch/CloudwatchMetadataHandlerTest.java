@@ -26,6 +26,7 @@ import com.amazonaws.athena.connector.lambda.data.BlockUtils;
 import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.Split;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.domain.predicate.Constraints;
 import com.amazonaws.athena.connector.lambda.domain.predicate.EquatableValueSet;
 import com.amazonaws.athena.connector.lambda.domain.predicate.ValueSet;
@@ -68,6 +69,7 @@ import software.amazon.awssdk.services.cloudwatchlogs.model.StartQueryRequest;
 import software.amazon.awssdk.services.cloudwatchlogs.model.StartQueryResponse;
 import software.amazon.awssdk.services.cloudwatchlogs.model.LogGroup;
 import software.amazon.awssdk.services.cloudwatchlogs.model.LogStream;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 import com.amazonaws.athena.connector.lambda.metadata.GetDataSourceCapabilitiesRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetDataSourceCapabilitiesResponse;
@@ -631,7 +633,7 @@ public class CloudwatchMetadataHandlerTest
     }
 
 
-    @Test(expected = RuntimeException.class)
+    @Test(expected = AthenaConnectorException.class)
     public void doListSchemaNames_withMaxResultsExceeded_throwsException()
             throws TimeoutException
     {
@@ -650,5 +652,44 @@ public class CloudwatchMetadataHandlerTest
 
         ListSchemasRequest req = new ListSchemasRequest(identity, QUERY_ID, CATALOG_NAME);
         handler.doListSchemaNames(allocator, req);
+    }
+
+    @Test
+    public void doListTables_withMaxResultsExceeded_throwsOperationNotSupported()
+            throws TimeoutException
+    {
+        when(mockAwsLogs.describeLogStreams(nullable(DescribeLogStreamsRequest.class))).thenAnswer((InvocationOnMock invocationOnMock) -> {
+            List<LogStream> logStreams = new ArrayList<>();
+            for (int i = 0; i < LOG_GROUPS_SIZE; i++) {
+                logStreams.add(LogStream.builder().logStreamName("stream-" + i).build());
+            }
+            // Always return a token so pagination continues past MAX_RESULTS
+            return DescribeLogStreamsResponse.builder().logStreams(logStreams).nextToken("continue-token").build();
+        });
+
+        ListTablesRequest req = new ListTablesRequest(identity, QUERY_ID, CATALOG_NAME,
+                "schema-1", null, UNLIMITED_PAGE_SIZE_VALUE);
+        try {
+            handler.doListTables(allocator, req);
+            fail("Expected AthenaConnectorException to be thrown");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.OPERATION_NOT_SUPPORTED_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
+    }
+
+    @Test
+    public void doGetQueryPassthroughSchema_withoutQueryPassthrough_throwsInvalidInput()
+            throws Exception
+    {
+        GetTableRequest req = new GetTableRequest(identity, QUERY_ID, CATALOG_NAME,
+                new TableName("schema-1", "table-1"), Collections.emptyMap());
+        try {
+            handler.doGetQueryPassthroughSchema(allocator, req);
+            fail("Expected AthenaConnectorException to be thrown");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
     }
 }

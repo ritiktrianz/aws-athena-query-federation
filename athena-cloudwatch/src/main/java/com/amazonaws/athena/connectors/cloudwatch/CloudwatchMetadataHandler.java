@@ -28,6 +28,7 @@ import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.Split;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
 import com.amazonaws.athena.connector.lambda.domain.spill.SpillLocation;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.handlers.MetadataHandler;
 import com.amazonaws.athena.connector.lambda.metadata.GetDataSourceCapabilitiesRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetDataSourceCapabilitiesResponse;
@@ -60,6 +61,8 @@ import software.amazon.awssdk.services.cloudwatchlogs.model.DescribeLogStreamsRe
 import software.amazon.awssdk.services.cloudwatchlogs.model.GetQueryResultsResponse;
 import software.amazon.awssdk.services.cloudwatchlogs.model.LogStream;
 import software.amazon.awssdk.services.cloudwatchlogs.model.ResultField;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 
 import java.util.ArrayList;
@@ -165,7 +168,8 @@ public class CloudwatchMetadataHandler
         List<String> schemas = new ArrayList<>();
         do {
             if (schemas.size() > MAX_RESULTS) {
-                throw new RuntimeException("Too many log groups, exceeded max metadata results for schema count.");
+                throw new AthenaConnectorException("Too many log groups, exceeded max metadata results for schema count.",
+                        ErrorDetails.builder().errorCode(FederationSourceErrorCode.OPERATION_NOT_SUPPORTED_EXCEPTION.toString()).build());
             }
             response = invoker.invoke(() -> awsLogs.describeLogGroups(requestBuilder.build()));
             response.logGroups().forEach(next -> schemas.add(next.logGroupName()));
@@ -194,7 +198,8 @@ public class CloudwatchMetadataHandler
         if (listTablesRequest.getPageSize() == UNLIMITED_PAGE_SIZE_VALUE) {
             do {
                 if (tables.size() > MAX_RESULTS) {
-                    throw new RuntimeException("Too many log streams, exceeded max metadata results for table count.");
+                    throw new AthenaConnectorException("Too many log streams, exceeded max metadata results for table count.",
+                            ErrorDetails.builder().errorCode(FederationSourceErrorCode.OPERATION_NOT_SUPPORTED_EXCEPTION.toString()).build());
                 }
                 response = invoker.invoke(() -> awsLogs.describeLogStreams(requestBuilder.build()));
                 response.logStreams().forEach(next -> tables.add(toTableName(listTablesRequest, next)));
@@ -363,7 +368,8 @@ public class CloudwatchMetadataHandler
     public GetTableResponse doGetQueryPassthroughSchema(BlockAllocator allocator, GetTableRequest request) throws Exception
     {
         if (!request.isQueryPassthrough()) {
-            throw new IllegalArgumentException("No Query passed through [{}]" + request);
+            throw new AthenaConnectorException("No Query passed through [{}]" + request,
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
         }
         // to get column names with limit 1
         GetQueryResultsResponse getQueryResultsResponse = getResult(invoker, awsLogs, request.getQueryPassthroughArguments(), 1);
