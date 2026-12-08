@@ -368,7 +368,7 @@ public class CloudwatchMetadataHandler
     public GetTableResponse doGetQueryPassthroughSchema(BlockAllocator allocator, GetTableRequest request) throws Exception
     {
         if (!request.isQueryPassthrough()) {
-            throw new AthenaConnectorException("No Query passed through [{}]" + request,
+            throw new AthenaConnectorException("No Query passed through: " + request,
                     ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
         }
         // to get column names with limit 1

@@ -93,6 +93,36 @@ public class CloudwatchCompositeHandlerTest
         assertThat(CloudwatchCompositeHandler.handleCloudwatchException(original)).isSameAs(original);
     }
 
+    @Test
+    public void handleCloudwatchException_limitExceededCode_returnsThrottling()
+    {
+        assertClassified(cloudWatchLogsException("LimitExceededException", "limit hit"),
+                FederationSourceErrorCode.THROTTLING_EXCEPTION);
+    }
+
+    @Test
+    public void handleCloudwatchException_invalidRequestCodes_returnsInvalidInput()
+    {
+        assertClassified(cloudWatchLogsException("MalformedQueryException", "bad query"),
+                FederationSourceErrorCode.INVALID_INPUT_EXCEPTION);
+        assertClassified(cloudWatchLogsException("InvalidParameterException", "bad param"),
+                FederationSourceErrorCode.INVALID_INPUT_EXCEPTION);
+    }
+
+    @Test
+    public void handleCloudwatchException_serviceUnavailableCode_returnsInternalService()
+    {
+        assertClassified(cloudWatchLogsException("ServiceUnavailableException", "service unavailable"),
+                FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION);
+    }
+
+    @Test
+    public void handleCloudwatchException_cloudWatchLogsExceptionWithoutErrorDetails_returnsOriginalException()
+    {
+        Exception original = CloudWatchLogsException.builder().statusCode(400).message("no details").build();
+        assertThat(CloudwatchCompositeHandler.handleCloudwatchException(original)).isSameAs(original);
+    }
+
     private static void assertClassified(Exception original, FederationSourceErrorCode expectedCode)
     {
         Exception result = CloudwatchCompositeHandler.handleCloudwatchException(original);

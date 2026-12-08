@@ -84,17 +84,27 @@ public class CloudwatchCompositeHandler
 
     /**
      * Classifies by AWS error code only. The HTTP status is not used, because CloudWatch Logs can return
-     * throttling with HTTP 400.
+     * throttling and access denied with HTTP 400.
      */
     private static FederationSourceErrorCode classifyAwsError(CloudWatchLogsException e)
     {
         String code = e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : null;
-        if ("AccessDeniedException".equals(code)) {
-            return FederationSourceErrorCode.ACCESS_DENIED_EXCEPTION;
+        if (code == null) {
+            return null;
         }
-        if ("ThrottlingException".equals(code)) {
-            return FederationSourceErrorCode.THROTTLING_EXCEPTION;
+        switch (code) {
+            case "AccessDeniedException":
+                return FederationSourceErrorCode.ACCESS_DENIED_EXCEPTION;
+            case "ThrottlingException":
+            case "LimitExceededException":
+                return FederationSourceErrorCode.THROTTLING_EXCEPTION;
+            case "InvalidParameterException":
+            case "MalformedQueryException":
+                return FederationSourceErrorCode.INVALID_INPUT_EXCEPTION;
+            case "ServiceUnavailableException":
+                return FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION;
+            default:
+                return null;
         }
-        return null;
     }
 }
