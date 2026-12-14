@@ -20,11 +20,21 @@
 package com.amazonaws.athena.connectors.redis;
 
 import com.amazonaws.athena.connector.lambda.connection.EnvironmentProperties;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.handlers.CompositeHandler;
+import io.lettuce.core.RedisCommandExecutionException;
+import io.lettuce.core.RedisCommandTimeoutException;
+import io.lettuce.core.RedisConnectionException;
+import software.amazon.awssdk.services.glue.model.EntityNotFoundException;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
+import software.amazon.awssdk.services.glue.model.GlueException;
 
 /**
  * Boilerplate composite handler that allows us to use a single Lambda function for both
  * Metadata and Data. In this case we just compose RedisMetadataHandler and RedisRecordHandler.
+ * It also classifies Redis (Lettuce) and AWS Glue failures so that Athena reports the error
+ * category instead of a generic runtime failure.
  */
 public class RedisCompositeHandler
         extends CompositeHandler
@@ -32,5 +42,70 @@ public class RedisCompositeHandler
     public RedisCompositeHandler()
     {
         super(new RedisMetadataHandler(new EnvironmentProperties().createEnvironment()), new RedisRecordHandler(new EnvironmentProperties().createEnvironment()));
+    }
+
+    @Override
+    public Exception handleException(Exception e)
+    {
+        return handleRedisException(super.handleException(e));
+    }
+
+    /**
+     * Classifies the first cause in the chain that maps to a known error code. Exceptions that are already
+     * classified are returned unchanged.
+     *
+     * @param e the exception raised while handling a request.
+     * @return a classified AthenaConnectorException, or the original exception if no mapping applies.
+     */
+    public static Exception handleRedisException(Exception e)
+    {
+        if (e instanceof AthenaConnectorException) {
+            return e;
+        }
+        for (Throwable current = e; current != null; current = current.getCause()) {
+            FederationSourceErrorCode errorCode = classify(current);
+            if (errorCode != null) {
+                String message = current.getMessage() != null ? current.getMessage() : current.getClass().getSimpleName();
+                return new AthenaConnectorException(message, e, ErrorDetails.builder()
+                        .errorCode(errorCode.toString())
+                        .build());
+            }
+        }
+        return e;
+    }
+
+    private static FederationSourceErrorCode classify(Throwable t)
+    {
+        if (t instanceof EntityNotFoundException) {
+            return FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION;
+        }
+        if (t instanceof GlueException) {
+            return mapHTTPErrorCode(((GlueException) t).statusCode());
+        }
+        if (t instanceof RedisCommandTimeoutException) {
+            return FederationSourceErrorCode.OPERATION_TIMEOUT_EXCEPTION;
+        }
+        if (t instanceof RedisCommandExecutionException) {
+            return classifyRedisCommandError((RedisCommandExecutionException) t);
+        }
+        if (t instanceof RedisConnectionException) {
+            return FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION;
+        }
+        return null;
+    }
+
+    private static FederationSourceErrorCode classifyRedisCommandError(RedisCommandExecutionException e)
+    {
+        String msg = e.getMessage();
+        if (msg == null) {
+            return null;
+        }
+        if (msg.startsWith("NOAUTH") || msg.startsWith("WRONGPASS")) {
+            return FederationSourceErrorCode.INVALID_CREDENTIALS_EXCEPTION;
+        }
+        if (msg.startsWith("NOPERM")) {
+            return FederationSourceErrorCode.ACCESS_DENIED_EXCEPTION;
+        }
+        return null;
     }
 }

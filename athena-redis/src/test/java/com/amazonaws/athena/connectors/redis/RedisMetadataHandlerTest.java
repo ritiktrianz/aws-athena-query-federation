@@ -25,10 +25,12 @@ import com.amazonaws.athena.connector.lambda.data.BlockAllocatorImpl;
 import com.amazonaws.athena.connector.lambda.data.BlockUtils;
 import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.predicate.Constraints;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.metadata.GetSplitsRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetSplitsResponse;
 import com.amazonaws.athena.connector.lambda.metadata.GetTableLayoutRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetTableLayoutResponse;
+import com.amazonaws.athena.connector.lambda.metadata.GetTableRequest;
 import com.amazonaws.athena.connector.lambda.metadata.MetadataRequestType;
 import com.amazonaws.athena.connector.lambda.metadata.MetadataResponse;
 import com.amazonaws.athena.connector.lambda.security.LocalKeyFactory;
@@ -54,6 +56,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.athena.AthenaClient;
 import software.amazon.awssdk.services.glue.GlueClient;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueRequest;
 import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueResponse;
@@ -74,7 +77,6 @@ import static com.amazonaws.athena.connectors.redis.RedisMetadataHandler.REDIS_S
 import static com.amazonaws.athena.connectors.redis.RedisMetadataHandler.VALUE_TYPE_TABLE_PROP;
 import static com.amazonaws.athena.connectors.redis.RedisMetadataHandler.ZSET_KEYS_TABLE_PROP;
 import static org.junit.Assert.*;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.ArgumentMatchers.eq;
@@ -115,9 +117,7 @@ public class RedisMetadataHandlerTest
     private RedisConnectionFactory mockFactory;
 
     @Before
-    public void setUp()
-            throws Exception
-    {
+    public void setUp() {
         logger.info("{}: enter", testName.getMethodName());
 
         when(mockFactory.getOrCreateConn(eq(decodedEndpoint), anyBoolean(), anyBoolean(), nullable(String.class))).thenReturn(mockConnection);
@@ -137,9 +137,7 @@ public class RedisMetadataHandlerTest
     }
 
     @After
-    public void tearDown()
-            throws Exception
-    {
+    public void tearDown() {
         allocator.close();
         logger.info("{}: exit ", testName.getMethodName());
     }
@@ -304,5 +302,85 @@ public class RedisMetadataHandlerTest
 
         assertTrue("Continuation criteria violated", response.getSplits().size() == 3);
         assertTrue("Continuation criteria violated", response.getContinuationToken() == null);
+    }
+
+    @Test
+    public void doGetQueryPassthroughSchema_withoutQueryPassthrough_throwsInvalidInput()
+            throws Exception
+    {
+        GetTableRequest req = new GetTableRequest(IDENTITY, QUERY_ID, DEFAULT_CATALOG, TABLE_NAME, Collections.emptyMap());
+        try {
+            handler.doGetQueryPassthroughSchema(allocator, req);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+            assertFalse(e.getMessage().contains("[{}]"));
+        }
+    }
+
+    @Test
+    public void doGetSplits_withNoPartitions_throwsInternalService()
+    {
+        Schema partitionSchema = SchemaBuilder.newBuilder()
+                .addStringField(REDIS_ENDPOINT_PROP)
+                .build();
+        Block partitions = allocator.createBlock(partitionSchema);
+        partitions.setRowCount(0);
+
+        GetSplitsRequest req = new GetSplitsRequest(IDENTITY, QUERY_ID, DEFAULT_CATALOG, TABLE_NAME,
+                partitions, new ArrayList<>(), new Constraints(new HashMap<>(), Collections.emptyList(), Collections.emptyList(), DEFAULT_NO_LIMIT, Collections.emptyMap(), null), null);
+        try {
+            handler.doGetSplits(allocator, req);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
+    }
+
+    @Test
+    public void doGetSplits_missingRequiredProperties_throwsInvalidInput()
+    {
+        Schema partitionSchema = SchemaBuilder.newBuilder()
+                .addStringField(REDIS_ENDPOINT_PROP)
+                .addStringField(VALUE_TYPE_TABLE_PROP)
+                .addStringField(KEY_PREFIX_TABLE_PROP)
+                .addStringField(ZSET_KEYS_TABLE_PROP)
+                .addStringField(REDIS_SSL_FLAG)
+                .addStringField(REDIS_CLUSTER_FLAG)
+                .addStringField(REDIS_DB_NUMBER)
+                .build();
+
+        // Missing redis-endpoint
+        Block missingEndpoint = allocator.createBlock(partitionSchema);
+        missingEndpoint.setRowCount(1);
+        assertDoGetSplitsInvalidInput(missingEndpoint);
+
+        // Missing redis-value-type
+        Block missingValueType = allocator.createBlock(partitionSchema);
+        BlockUtils.setValue(missingValueType.getFieldVector(REDIS_ENDPOINT_PROP), 0, "endpoint:6379");
+        missingValueType.setRowCount(1);
+        assertDoGetSplitsInvalidInput(missingValueType);
+
+        // Missing both key-prefix and zset-keys
+        Block missingKeys = allocator.createBlock(partitionSchema);
+        BlockUtils.setValue(missingKeys.getFieldVector(REDIS_ENDPOINT_PROP), 0, endpoint);
+        BlockUtils.setValue(missingKeys.getFieldVector(VALUE_TYPE_TABLE_PROP), 0, ValueType.LITERAL.getId());
+        missingKeys.setRowCount(1);
+        assertDoGetSplitsInvalidInput(missingKeys);
+    }
+
+    private void assertDoGetSplitsInvalidInput(Block partitions)
+    {
+        GetSplitsRequest req = new GetSplitsRequest(IDENTITY, QUERY_ID, DEFAULT_CATALOG, TABLE_NAME,
+                partitions, new ArrayList<>(), new Constraints(new HashMap<>(), Collections.emptyList(), Collections.emptyList(), DEFAULT_NO_LIMIT, Collections.emptyMap(), null), null);
+        try {
+            handler.doGetSplits(allocator, req);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
     }
 }

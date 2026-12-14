@@ -28,6 +28,7 @@ import com.amazonaws.athena.connector.lambda.data.FieldBuilder;
 import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.Split;
 import com.amazonaws.athena.connector.lambda.domain.spill.SpillLocation;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.handlers.GlueMetadataHandler;
 import com.amazonaws.athena.connector.lambda.metadata.GetDataSourceCapabilitiesRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetDataSourceCapabilitiesResponse;
@@ -62,6 +63,8 @@ import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.athena.AthenaClient;
 import software.amazon.awssdk.services.glue.GlueClient;
 import software.amazon.awssdk.services.glue.model.Database;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.glue.model.Table;
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 
@@ -237,7 +240,8 @@ public class RedisMetadataHandler
     public GetTableResponse doGetQueryPassthroughSchema(BlockAllocator allocator, GetTableRequest request) throws Exception
     {
         if (!request.isQueryPassthrough()) {
-            throw new IllegalArgumentException("No Query passed through [{}]" + request);
+            throw new AthenaConnectorException("No Query passed through: " + request,
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
         }
         Map<String, String> queryPassthroughArgs = request.getQueryPassthroughArguments();
         queryPassthrough.verify(queryPassthroughArgs);
@@ -298,7 +302,8 @@ public class RedisMetadataHandler
     public GetSplitsResponse doGetSplits(BlockAllocator blockAllocator, GetSplitsRequest request)
     {
         if (request.getPartitions().getRowCount() != 1) {
-            throw new RuntimeException("Unexpected number of partitions encountered.");
+            throw new AthenaConnectorException("Unexpected number of partitions encountered.",
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
         }
 
         Block partitions = request.getPartitions();
@@ -309,11 +314,13 @@ public class RedisMetadataHandler
         String dbNumber = getValue(partitions, 0, REDIS_DB_NUMBER);
 
         if (redisEndpoint == null) {
-            throw new RuntimeException("Table is missing " + REDIS_ENDPOINT_PROP + " table property");
+            throw new AthenaConnectorException("Table is missing " + REDIS_ENDPOINT_PROP + " table property",
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
         }
 
         if (redisValueType == null) {
-            throw new RuntimeException("Table is missing " + VALUE_TYPE_TABLE_PROP + " table property");
+            throw new AthenaConnectorException("Table is missing " + VALUE_TYPE_TABLE_PROP + " table property",
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
         }
 
         if (dbNumber == null) {
@@ -337,8 +344,9 @@ public class RedisMetadataHandler
         else {
             String prop = getValue(partitions, 0, ZSET_KEYS_TABLE_PROP);
             if (prop == null) {
-                throw new RuntimeException("Table is missing " + ZSET_KEYS_TABLE_PROP +
-                        " table property, it must have this or " + KEY_PREFIX_TABLE_PROP);
+                throw new AthenaConnectorException("Table is missing " + ZSET_KEYS_TABLE_PROP +
+                        " table property, it must have this or " + KEY_PREFIX_TABLE_PROP,
+                        ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
             }
             String[] partitionPrefixes = prop.split(KEY_PREFIX_SEPERATOR);
 

@@ -19,9 +19,12 @@
  */
 package com.amazonaws.athena.connectors.redis;
 
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import org.apache.arrow.vector.types.Types;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 
 import java.io.UnsupportedEncodingException;
 
@@ -68,10 +71,12 @@ public class ValueConverter
                     return origVal.getBytes("UTF-8");
                 }
                 catch (UnsupportedEncodingException ex) {
-                    throw new RuntimeException(ex);
+                    throw new AthenaConnectorException(ex.getMessage(), ex,
+                            ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
                 }
             default:
-                throw new RuntimeException("Unsupported type conversation " + minorType + " field: " + field.getName());
+                throw new AthenaConnectorException("Unsupported type conversation " + minorType + " field: " + field.getName(),
+                        ErrorDetails.builder().errorCode(FederationSourceErrorCode.OPERATION_NOT_SUPPORTED_EXCEPTION.toString()).build());
         }
     }
 }

@@ -23,6 +23,7 @@ import com.amazonaws.athena.connector.lambda.QueryStatusChecker;
 import com.amazonaws.athena.connector.lambda.data.Block;
 import com.amazonaws.athena.connector.lambda.data.BlockSpiller;
 import com.amazonaws.athena.connector.lambda.domain.Split;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.handlers.RecordHandler;
 import com.amazonaws.athena.connector.lambda.records.ReadRecordsRequest;
 import com.amazonaws.athena.connectors.redis.lettuce.RedisCommandsWrapper;
@@ -40,6 +41,8 @@ import org.apache.arrow.vector.types.pojo.Field;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.athena.AthenaClient;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 
@@ -229,7 +232,8 @@ public class RedisRecordHandler
                         loadZSetRows(syncCommands, nextKey, spiller, fieldList);
                         break;
                     default:
-                        throw new RuntimeException("Unsupported value type " + valueType);
+                        throw new AthenaConnectorException("Unsupported value type " + valueType,
+                                ErrorDetails.builder().errorCode(FederationSourceErrorCode.OPERATION_NOT_SUPPORTED_EXCEPTION.toString()).build());
                 }
             }
         }
@@ -307,7 +311,8 @@ public class RedisRecordHandler
     {
         spiller.writeRows((Block block, int row) -> {
             if (fieldList.size() != 1) {
-                throw new RuntimeException("Ambiguous field mapping, more than 1 field for literal value type.");
+                throw new AthenaConnectorException("Ambiguous field mapping, more than 1 field for literal value type.",
+                        ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
             }
 
             Field field = fieldList.get(0);
@@ -344,7 +349,8 @@ public class RedisRecordHandler
                               List<Field> fieldList)
     {
         if (fieldList.size() != 1) {
-            throw new RuntimeException("Ambiguous field mapping, more than 1 field for ZSET value type.");
+            throw new AthenaConnectorException("Ambiguous field mapping, more than 1 field for ZSET value type.",
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
         }
 
         Field zfield = fieldList.get(0);
