@@ -19,6 +19,10 @@
  */
 package com.amazonaws.athena.connectors.redis;
 
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
+
 import java.util.HashMap;
 import java.util.Map;
 
@@ -66,7 +70,8 @@ public enum KeyType
     {
         KeyType result = TYPE_MAP.get(id);
         if (result == null) {
-            throw new IllegalArgumentException("Unknown KeyType for id: " + id);
+            throw new AthenaConnectorException("Unknown KeyType for id: " + id,
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
         }
 
         return result;

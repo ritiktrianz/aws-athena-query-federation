@@ -30,6 +30,7 @@ import com.amazonaws.athena.connector.lambda.domain.predicate.Range;
 import com.amazonaws.athena.connector.lambda.domain.predicate.SortedRangeSet;
 import com.amazonaws.athena.connector.lambda.domain.predicate.ValueSet;
 import com.amazonaws.athena.connector.lambda.domain.spill.S3SpillLocation;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.records.ReadRecordsRequest;
 import com.amazonaws.athena.connector.lambda.records.ReadRecordsResponse;
 import com.amazonaws.athena.connector.lambda.records.RecordResponse;
@@ -61,6 +62,7 @@ import org.mockito.junit.MockitoJUnitRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.athena.AthenaClient;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -482,6 +484,84 @@ public class RedisRecordHandlerTest
         FieldReader intCol = response.getRecords().getFieldReader("intcol");
         intCol.setPosition(0);
         assertNotNull(intCol.readInteger());
+    }
+
+    @Test
+    public void doReadRecords_literalWithMultipleFields_throwsInvalidInput()
+            throws Exception
+    {
+        List<String> keys = new ArrayList<>();
+        keys.add("key-1");
+        MockKeyScanCursor<String> scanCursor = new MockKeyScanCursor<>();
+        scanCursor.setCursor("0");
+        scanCursor.setKeys(keys);
+        scanCursor.setFinished(true);
+        when(mockSyncCommands.scan(nullable(ScanCursor.class), nullable(ScanArgs.class))).thenReturn(scanCursor);
+
+        Schema schemaForRead = SchemaBuilder.newBuilder()
+                .addStringField(KEY_COLUMN_NAME)
+                .addIntField("col1")
+                .addIntField("col2")
+                .build();
+
+        Split split = Split.newBuilder(S3SpillLocation.newBuilder().withBucket("bucket").withPrefix("prefix").build(),
+                        keyFactory.create())
+                .add(REDIS_ENDPOINT_PROP, endpoint)
+                .add(KEY_PREFIX_TABLE_PROP, "key-*")
+                .add(KEY_TYPE, KeyType.PREFIX.getId())
+                .add(VALUE_TYPE_TABLE_PROP, ValueType.LITERAL.getId())
+                .build();
+
+        ReadRecordsRequest request = new ReadRecordsRequest(IDENTITY, DEFAULT_CATALOG, "queryId-" + System.currentTimeMillis(), TABLE_NAME,
+                schemaForRead, split,
+                new Constraints(new HashMap<>(), Collections.emptyList(), Collections.emptyList(), DEFAULT_NO_LIMIT, Collections.emptyMap(), null),
+                100_000_000_000L, 100_000_000_000L);
+        try {
+            handler.doReadRecords(allocator, request);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
+    }
+
+    @Test
+    public void doReadRecords_zsetWithMultipleFields_throwsInvalidInput()
+            throws Exception
+    {
+        List<String> keys = new ArrayList<>();
+        keys.add("key-1");
+        MockKeyScanCursor<String> scanCursor = new MockKeyScanCursor<>();
+        scanCursor.setCursor("0");
+        scanCursor.setKeys(keys);
+        scanCursor.setFinished(true);
+        when(mockSyncCommands.scan(nullable(ScanCursor.class), nullable(ScanArgs.class))).thenReturn(scanCursor);
+
+        Schema schemaForRead = SchemaBuilder.newBuilder()
+                .addStringField(KEY_COLUMN_NAME)
+                .addIntField("col1")
+                .addIntField("col2")
+                .build();
+
+        Split split = Split.newBuilder(S3SpillLocation.newBuilder().withBucket("bucket").withPrefix("prefix").build(),
+                        keyFactory.create())
+                .add(REDIS_ENDPOINT_PROP, endpoint)
+                .add(KEY_PREFIX_TABLE_PROP, "key-*")
+                .add(KEY_TYPE, KeyType.PREFIX.getId())
+                .add(VALUE_TYPE_TABLE_PROP, ValueType.ZSET.getId())
+                .build();
+
+        ReadRecordsRequest request = new ReadRecordsRequest(IDENTITY, DEFAULT_CATALOG, "queryId-" + System.currentTimeMillis(), TABLE_NAME,
+                schemaForRead, split,
+                new Constraints(new HashMap<>(), Collections.emptyList(), Collections.emptyList(), DEFAULT_NO_LIMIT, Collections.emptyMap(), null),
+                100_000_000_000L, 100_000_000_000L);
+        try {
+            handler.doReadRecords(allocator, request);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
     }
 
     private class ByteHolder

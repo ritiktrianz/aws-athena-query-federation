@@ -19,6 +19,7 @@
  */
 package com.amazonaws.athena.connectors.redis.lettuce;
 
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import io.lettuce.core.ReadFrom;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
@@ -26,6 +27,8 @@ import io.lettuce.core.cluster.RedisClusterClient;
 import io.lettuce.core.cluster.api.StatefulRedisClusterConnection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -80,7 +83,8 @@ public class RedisConnectionFactory
         }
       }
       else {
-        throw new IllegalArgumentException("Redis endpoint format error.");
+        throw new AthenaConnectorException("Redis endpoint format error.",
+                ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
       }
       clientCache.put(conKey, connection);
     }
