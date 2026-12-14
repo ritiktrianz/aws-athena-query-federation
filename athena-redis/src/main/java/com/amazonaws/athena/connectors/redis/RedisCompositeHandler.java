@@ -39,6 +39,8 @@ import software.amazon.awssdk.services.glue.model.GlueException;
 public class RedisCompositeHandler
         extends CompositeHandler
 {
+    private static final int MAX_CAUSE_DEPTH = 20;
+
     public RedisCompositeHandler()
     {
         super(new RedisMetadataHandler(new EnvironmentProperties().createEnvironment()), new RedisRecordHandler(new EnvironmentProperties().createEnvironment()));
@@ -62,7 +64,9 @@ public class RedisCompositeHandler
         if (e instanceof AthenaConnectorException) {
             return e;
         }
-        for (Throwable current = e; current != null; current = current.getCause()) {
+        // Depth limit guards against cause cycles (A -> B -> A), which would otherwise loop forever.
+        int depth = 0;
+        for (Throwable current = e; current != null && depth < MAX_CAUSE_DEPTH; current = current.getCause(), depth++) {
             FederationSourceErrorCode errorCode = classify(current);
             if (errorCode != null) {
                 String message = current.getMessage() != null ? current.getMessage() : current.getClass().getSimpleName();
@@ -80,7 +84,7 @@ public class RedisCompositeHandler
             return FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION;
         }
         if (t instanceof GlueException) {
-            return mapHTTPErrorCode(((GlueException) t).statusCode());
+            return mapStatusCode(((GlueException) t).statusCode());
         }
         if (t instanceof RedisCommandTimeoutException) {
             return FederationSourceErrorCode.OPERATION_TIMEOUT_EXCEPTION;
@@ -89,9 +93,31 @@ public class RedisCompositeHandler
             return classifyRedisCommandError((RedisCommandExecutionException) t);
         }
         if (t instanceof RedisConnectionException) {
-            return FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION;
+            return classifyRedisConnectionError((RedisConnectionException) t);
         }
         return null;
+    }
+
+    /**
+     * Lettuce authenticates during connect(), so a missing or wrong password is reported as
+     * RedisConnectionException with the Redis auth error nested underneath. Inspect that cause
+     * chain before treating the connection failure itself as an internal service error.
+     */
+    private static FederationSourceErrorCode classifyRedisConnectionError(RedisConnectionException e)
+    {
+        int depth = 0;
+        for (Throwable cause = e.getCause(); cause != null && depth < MAX_CAUSE_DEPTH; cause = cause.getCause(), depth++) {
+            if (cause instanceof RedisCommandTimeoutException) {
+                return FederationSourceErrorCode.OPERATION_TIMEOUT_EXCEPTION;
+            }
+            if (cause instanceof RedisCommandExecutionException) {
+                FederationSourceErrorCode commandError = classifyRedisCommandError((RedisCommandExecutionException) cause);
+                if (commandError != null) {
+                    return commandError;
+                }
+            }
+        }
+        return FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION;
     }
 
     private static FederationSourceErrorCode classifyRedisCommandError(RedisCommandExecutionException e)
@@ -107,5 +133,17 @@ public class RedisCompositeHandler
             return FederationSourceErrorCode.ACCESS_DENIED_EXCEPTION;
         }
         return null;
+    }
+
+    /**
+     * A status of 0 means no HTTP response was received (for example a network failure), so it is
+     * reported as an internal service error rather than as invalid input.
+     */
+    private static FederationSourceErrorCode mapStatusCode(int statusCode)
+    {
+        if (statusCode <= 0) {
+            return FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION;
+        }
+        return mapHTTPErrorCode(statusCode);
     }
 }
