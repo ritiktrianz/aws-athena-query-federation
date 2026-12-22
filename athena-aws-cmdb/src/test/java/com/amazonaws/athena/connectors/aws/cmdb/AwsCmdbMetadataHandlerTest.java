@@ -24,6 +24,7 @@ import com.amazonaws.athena.connector.lambda.data.BlockAllocator;
 import com.amazonaws.athena.connector.lambda.data.BlockAllocatorImpl;
 import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.domain.predicate.Constraints;
 import com.amazonaws.athena.connector.lambda.metadata.GetSplitsRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetSplitsResponse;
@@ -45,6 +46,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 import software.amazon.awssdk.services.athena.AthenaClient;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 
@@ -204,5 +206,72 @@ public class AwsCmdbMetadataHandlerTest
         GetSplitsResponse response = handler.doGetSplits(blockAllocator, request);
 
         assertNotNull(response);
+    }
+
+    @Test
+    public void doGetTable_unknownTable_throwsEntityNotFound()
+    {
+        GetTableRequest request = new GetTableRequest(identity, queryId, catalog,
+                new TableName("schema1", "missing"), Collections.emptyMap());
+        try {
+            handler.doGetTable(blockAllocator, request);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
+    }
+
+    @Test
+    public void doGetSplits_unknownTable_throwsEntityNotFound()
+    {
+        GetSplitsRequest request = new GetSplitsRequest(identity, queryId, catalog,
+                new TableName("schema1", "missing"),
+                mockBlock,
+                Collections.emptyList(),
+                new Constraints(new HashMap<>(), Collections.emptyList(), Collections.emptyList(), DEFAULT_NO_LIMIT, Collections.emptyMap(), null),
+                null);
+        try {
+            handler.doGetSplits(blockAllocator, request);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
+    }
+
+    @Test
+    public void enhancePartitionSchema_unknownTable_throwsEntityNotFound()
+    {
+        GetTableLayoutRequest request = new GetTableLayoutRequest(identity, queryId, catalog,
+                new TableName("schema1", "missing"),
+                mockConstraints,
+                SchemaBuilder.newBuilder().build(),
+                Collections.EMPTY_SET);
+        try {
+            handler.enhancePartitionSchema(SchemaBuilder.newBuilder(), request);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
+    }
+
+    @Test
+    public void getPartitions_unknownTable_throwsEntityNotFound()
+            throws Exception
+    {
+        GetTableLayoutRequest request = new GetTableLayoutRequest(identity, queryId, catalog,
+                new TableName("schema1", "missing"),
+                mockConstraints,
+                SchemaBuilder.newBuilder().build(),
+                Collections.EMPTY_SET);
+        try {
+            handler.getPartitions(null, request, null);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
     }
 }

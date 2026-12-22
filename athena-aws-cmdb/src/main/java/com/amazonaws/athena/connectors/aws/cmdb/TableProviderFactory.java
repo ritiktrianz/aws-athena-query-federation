@@ -20,6 +20,7 @@
 package com.amazonaws.athena.connectors.aws.cmdb;
 
 import com.amazonaws.athena.connector.lambda.domain.TableName;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connectors.aws.cmdb.tables.EmrClusterTableProvider;
 import com.amazonaws.athena.connectors.aws.cmdb.tables.RdsTableProvider;
 import com.amazonaws.athena.connectors.aws.cmdb.tables.TableProvider;
@@ -35,6 +36,8 @@ import com.amazonaws.athena.connectors.aws.cmdb.tables.s3.S3ObjectsTableProvider
 import org.apache.arrow.util.VisibleForTesting;
 import software.amazon.awssdk.services.ec2.Ec2Client;
 import software.amazon.awssdk.services.emr.EmrClient;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.rds.RdsClient;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -87,7 +90,8 @@ public class TableProviderFactory
     private void addProvider(TableProvider provider)
     {
         if (tableProviders.putIfAbsent(provider.getTableName(), provider) != null) {
-            throw new RuntimeException("Duplicate provider for " + provider.getTableName());
+            throw new AthenaConnectorException("Duplicate provider for " + provider.getTableName(),
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
         }
 
         List<TableName> tables = schemas.get(provider.getSchema());

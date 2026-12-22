@@ -27,6 +27,7 @@ import com.amazonaws.athena.connector.lambda.data.FieldBuilder;
 import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
 import com.amazonaws.athena.connector.lambda.domain.predicate.ValueSet;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.metadata.GetTableRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetTableResponse;
 import com.amazonaws.athena.connector.lambda.records.ReadRecordsRequest;
@@ -42,6 +43,8 @@ import software.amazon.awssdk.services.ec2.model.DescribeImagesResponse;
 import software.amazon.awssdk.services.ec2.model.EbsBlockDevice;
 import software.amazon.awssdk.services.ec2.model.Image;
 import software.amazon.awssdk.services.ec2.model.Tag;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 
 import java.util.Collections;
 import java.util.List;
@@ -118,8 +121,9 @@ public class ImagesTableProvider
             request.owners(Collections.singletonList(defaultOwner));
         }
         else {
-            throw new RuntimeException("A default owner account must be set or the query must have owner" +
-                    "in the where clause with exactly 1 value otherwise results may be too big.");
+            throw new AthenaConnectorException("A default owner account must be set or the query must have owner" +
+                    "in the where clause with exactly 1 value otherwise results may be too big.",
+                    ErrorDetails.builder().errorCode(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString()).build());
         }
 
         DescribeImagesResponse response = ec2.describeImages(request.build());
@@ -127,7 +131,8 @@ public class ImagesTableProvider
         int count = 0;
         for (Image next : response.images()) {
             if (count++ > MAX_IMAGES) {
-                throw new RuntimeException("Too many images returned, add an owner or id filter.");
+                throw new AthenaConnectorException("Too many images returned, add an owner or id filter.",
+                        ErrorDetails.builder().errorCode(FederationSourceErrorCode.OPERATION_NOT_SUPPORTED_EXCEPTION.toString()).build());
             }
             instanceToRow(next, spiller);
         }
@@ -177,7 +182,7 @@ public class ImagesTableProvider
                             return ((Tag) val).value();
                         }
 
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     tags);
 
@@ -209,12 +214,18 @@ public class ImagesTableProvider
                             return ((EbsBlockDevice) val).kmsKeyId();
                         }
 
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     image.blockDeviceMappings());
 
             return matched ? 1 : 0;
         });
+    }
+
+    private static AthenaConnectorException unexpectedField(String fieldName)
+    {
+        return new AthenaConnectorException("Unexpected field " + fieldName,
+                ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
     }
 
     /**

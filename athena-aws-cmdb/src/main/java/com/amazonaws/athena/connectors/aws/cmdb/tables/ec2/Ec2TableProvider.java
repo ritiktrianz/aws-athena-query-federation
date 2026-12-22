@@ -28,6 +28,7 @@ import com.amazonaws.athena.connector.lambda.data.FieldResolver;
 import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
 import com.amazonaws.athena.connector.lambda.domain.predicate.ValueSet;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.metadata.GetTableRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetTableResponse;
 import com.amazonaws.athena.connector.lambda.records.ReadRecordsRequest;
@@ -45,6 +46,8 @@ import software.amazon.awssdk.services.ec2.model.InstanceState;
 import software.amazon.awssdk.services.ec2.model.Reservation;
 import software.amazon.awssdk.services.ec2.model.StateReason;
 import software.amazon.awssdk.services.ec2.model.Tag;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 
 import java.util.Collections;
 import java.util.List;
@@ -169,7 +172,7 @@ public class Ec2TableProvider
                         else if (field.getName().equals("code")) {
                             return ((InstanceState) val).code();
                         }
-                        throw new RuntimeException("Unknown field " + field.getName());
+                        throw unknownField(field.getName());
                     }, instance.state());
 
             matched &= block.offerComplexValue("network_interfaces",
@@ -200,7 +203,7 @@ public class Ec2TableProvider
                             return ((InstanceNetworkInterface) val).networkInterfaceId();
                         }
 
-                        throw new RuntimeException("Unknown field " + field.getName());
+                        throw unknownField(field.getName());
                     }, instance.networkInterfaces());
 
             matched &= block.offerComplexValue("state_reason", row, (Field field, Object val) -> {
@@ -210,7 +213,7 @@ public class Ec2TableProvider
                 else if (field.getName().equals("code")) {
                     return ((StateReason) val).code();
                 }
-                throw new RuntimeException("Unknown field " + field.getName());
+                throw unknownField(field.getName());
             }, instance.stateReason());
 
             matched &= block.offerValue("ebs_optimized", row, instance.ebsOptimized());
@@ -236,12 +239,24 @@ public class Ec2TableProvider
                             return ((Tag) val).value();
                         }
 
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     instance.tags());
 
             return matched ? 1 : 0;
         });
+    }
+
+    private static AthenaConnectorException unknownField(String fieldName)
+    {
+        return new AthenaConnectorException("Unknown field " + fieldName,
+                ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
+    }
+
+    private static AthenaConnectorException unexpectedField(String fieldName)
+    {
+        return new AthenaConnectorException("Unexpected field " + fieldName,
+                ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
     }
 
     /**

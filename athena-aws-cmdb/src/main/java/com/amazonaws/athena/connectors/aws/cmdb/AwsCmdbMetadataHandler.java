@@ -26,6 +26,7 @@ import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.Split;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
 import com.amazonaws.athena.connector.lambda.domain.spill.SpillLocation;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.handlers.MetadataHandler;
 import com.amazonaws.athena.connector.lambda.metadata.GetSplitsRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetSplitsResponse;
@@ -41,6 +42,8 @@ import com.amazonaws.athena.connector.lambda.security.EncryptionKeyFactory;
 import com.amazonaws.athena.connectors.aws.cmdb.tables.TableProvider;
 import org.apache.arrow.util.VisibleForTesting;
 import software.amazon.awssdk.services.athena.AthenaClient;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 
 import java.util.List;
@@ -121,7 +124,7 @@ public class AwsCmdbMetadataHandler
     {
         TableProvider tableProvider = tableProviders.get(getTableRequest.getTableName());
         if (tableProvider == null) {
-            throw new RuntimeException("Unknown table " + getTableRequest.getTableName());
+            throw unknownTable(getTableRequest.getTableName());
         }
         return tableProvider.getTable(blockAllocator, getTableRequest);
     }
@@ -136,7 +139,7 @@ public class AwsCmdbMetadataHandler
     {
         TableProvider tableProvider = tableProviders.get(request.getTableName());
         if (tableProvider == null) {
-            throw new RuntimeException("Unknown table " + request.getTableName());
+            throw unknownTable(request.getTableName());
         }
         tableProvider.enhancePartitionSchema(partitionSchemaBuilder, request);
     }
@@ -152,7 +155,7 @@ public class AwsCmdbMetadataHandler
     {
         TableProvider tableProvider = tableProviders.get(request.getTableName());
         if (tableProvider == null) {
-            throw new RuntimeException("Unknown table " + request.getTableName());
+            throw unknownTable(request.getTableName());
         }
         tableProvider.getPartitions(blockWriter, request);
     }
@@ -167,7 +170,7 @@ public class AwsCmdbMetadataHandler
     {
         TableProvider tableProvider = tableProviders.get(getSplitsRequest.getTableName());
         if (tableProvider == null) {
-            throw new RuntimeException("Unknown table " + getSplitsRequest.getTableName());
+            throw unknownTable(getSplitsRequest.getTableName());
         }
 
         //Every split needs a unique spill location.
@@ -175,5 +178,11 @@ public class AwsCmdbMetadataHandler
         EncryptionKey encryptionKey = makeEncryptionKey();
         Split split = Split.newBuilder(spillLocation, encryptionKey).build();
         return new GetSplitsResponse(getSplitsRequest.getCatalogName(), split);
+    }
+
+    private static AthenaConnectorException unknownTable(TableName tableName)
+    {
+        return new AthenaConnectorException("Unknown table " + tableName,
+                ErrorDetails.builder().errorCode(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString()).build());
     }
 }

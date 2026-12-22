@@ -20,16 +20,28 @@
 package com.amazonaws.athena.connectors.aws.cmdb.tables.s3;
 
 import com.amazonaws.athena.connector.lambda.data.Block;
+import com.amazonaws.athena.connector.lambda.data.BlockAllocatorImpl;
+import com.amazonaws.athena.connector.lambda.data.BlockSpiller;
+import com.amazonaws.athena.connector.lambda.domain.TableName;
+import com.amazonaws.athena.connector.lambda.domain.predicate.Constraints;
+import com.amazonaws.athena.connector.lambda.domain.spill.S3SpillLocation;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
+import com.amazonaws.athena.connector.lambda.metadata.GetTableRequest;
+import com.amazonaws.athena.connector.lambda.records.ReadRecordsRequest;
+import com.amazonaws.athena.connector.lambda.security.FederatedIdentity;
+import com.amazonaws.athena.connector.lambda.security.LocalKeyFactory;
 import com.amazonaws.athena.connector.lambda.data.BlockUtils;
 import com.amazonaws.athena.connectors.aws.cmdb.tables.AbstractTableProviderTest;
 import com.amazonaws.athena.connectors.aws.cmdb.tables.TableProvider;
 import org.apache.arrow.vector.complex.reader.FieldReader;
 import org.apache.arrow.vector.types.Types;
 import org.apache.arrow.vector.types.pojo.Field;
+import org.junit.Test;
 import org.mockito.Mock;
 import org.mockito.invocation.InvocationOnMock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
@@ -37,13 +49,17 @@ import software.amazon.awssdk.services.s3.model.Owner;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static com.amazonaws.athena.connector.lambda.domain.predicate.Constraints.DEFAULT_NO_LIMIT;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.when;
 
@@ -83,6 +99,31 @@ public class S3ObjectsTableProviderTest
     protected TableProvider setUpSource()
     {
         return new S3ObjectsTableProvider(mockS3);
+    }
+
+    @Test
+    public void readWithConstraint_withoutBucketFilter_throwsInvalidInput()
+    {
+        TableProvider provider = setUpSource();
+        FederatedIdentity identity = new FederatedIdentity("arn", "account", Collections.emptyMap(), Collections.emptyList(), Collections.emptyMap());
+        TableName tableName = new TableName("s3", "objects");
+        ReadRecordsRequest request = new ReadRecordsRequest(identity, "catalog", "queryId",
+                tableName,
+                provider.getTable(new BlockAllocatorImpl(),
+                        new GetTableRequest(identity, "queryId", "catalog", tableName, Collections.emptyMap())).getSchema(),
+                com.amazonaws.athena.connector.lambda.domain.Split.newBuilder(
+                        S3SpillLocation.newBuilder().withBucket("bucket").withPrefix("prefix")
+                                .withSplitId(UUID.randomUUID().toString()).withQueryId("queryId").withIsDirectory(true).build(),
+                        new LocalKeyFactory().create()).build(),
+                new Constraints(Collections.emptyMap(), Collections.emptyList(), Collections.emptyList(), DEFAULT_NO_LIMIT, Collections.emptyMap(), null),
+                100_000_000, 100_000_000);
+        try {
+            provider.readWithConstraint(org.mockito.Mockito.mock(BlockSpiller.class), request, null);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.INVALID_INPUT_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
     }
 
     @Override

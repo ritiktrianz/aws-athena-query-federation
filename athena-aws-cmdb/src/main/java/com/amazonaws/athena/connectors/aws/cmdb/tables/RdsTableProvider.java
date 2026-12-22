@@ -27,6 +27,7 @@ import com.amazonaws.athena.connector.lambda.data.FieldBuilder;
 import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
 import com.amazonaws.athena.connector.lambda.domain.predicate.ValueSet;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.metadata.GetTableRequest;
 import com.amazonaws.athena.connector.lambda.metadata.GetTableResponse;
 import com.amazonaws.athena.connector.lambda.records.ReadRecordsRequest;
@@ -34,6 +35,8 @@ import org.apache.arrow.vector.types.Types;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.Schema;
+import software.amazon.awssdk.services.glue.model.ErrorDetails;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.rds.RdsClient;
 import software.amazon.awssdk.services.rds.model.DBInstance;
 import software.amazon.awssdk.services.rds.model.DBInstanceStatusInfo;
@@ -171,7 +174,7 @@ public class RdsTableProvider
                             return ((DomainMembership) val).status();
                         }
 
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     instance.domainMemberships());
 
@@ -182,7 +185,7 @@ public class RdsTableProvider
                         else if (field.getName().equals("status")) {
                             return ((DBParameterGroupStatus) val).parameterApplyStatus();
                         }
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     instance.dbParameterGroups());
 
@@ -195,7 +198,7 @@ public class RdsTableProvider
                         else if (field.getName().equals("status")) {
                             return ((DBSecurityGroupMembership) val).status();
                         }
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     instance.dbSecurityGroups());
 
@@ -221,7 +224,7 @@ public class RdsTableProvider
                         else if (val instanceof Subnet) {
                             return ((Subnet) val).subnetIdentifier();
                         }
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     instance.dbSubnetGroup());
 
@@ -237,7 +240,7 @@ public class RdsTableProvider
                         else if (field.getName().equals("zone")) {
                             return ((Endpoint) val).hostedZoneId();
                         }
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     instance.endpoint());
 
@@ -256,7 +259,7 @@ public class RdsTableProvider
                         else if (field.getName().equals("type")) {
                             return ((DBInstanceStatusInfo) val).statusType();
                         }
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     instance.statusInfos());
 
@@ -269,12 +272,18 @@ public class RdsTableProvider
                             return ((Tag) val).value();
                         }
 
-                        throw new RuntimeException("Unexpected field " + field.getName());
+                        throw unexpectedField(field.getName());
                     },
                     instance.tagList());
 
             return matched ? 1 : 0;
         });
+    }
+
+    private static AthenaConnectorException unexpectedField(String fieldName)
+    {
+        return new AthenaConnectorException("Unexpected field " + fieldName,
+                ErrorDetails.builder().errorCode(FederationSourceErrorCode.INTERNAL_SERVICE_EXCEPTION.toString()).build());
     }
 
     /**

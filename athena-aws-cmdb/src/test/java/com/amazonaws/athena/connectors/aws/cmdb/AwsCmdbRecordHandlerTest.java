@@ -24,6 +24,7 @@ import com.amazonaws.athena.connector.lambda.data.BlockSpiller;
 import com.amazonaws.athena.connector.lambda.data.SchemaBuilder;
 import com.amazonaws.athena.connector.lambda.domain.Split;
 import com.amazonaws.athena.connector.lambda.domain.TableName;
+import com.amazonaws.athena.connector.lambda.exceptions.AthenaConnectorException;
 import com.amazonaws.athena.connector.lambda.domain.predicate.ConstraintEvaluator;
 import com.amazonaws.athena.connector.lambda.domain.predicate.Constraints;
 import com.amazonaws.athena.connector.lambda.domain.spill.S3SpillLocation;
@@ -39,6 +40,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import software.amazon.awssdk.services.athena.AthenaClient;
+import software.amazon.awssdk.services.glue.model.FederationSourceErrorCode;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 
@@ -46,6 +48,8 @@ import java.util.Collections;
 import java.util.UUID;
 
 import static com.amazonaws.athena.connector.lambda.domain.predicate.Constraints.DEFAULT_NO_LIMIT;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
@@ -122,5 +126,30 @@ public class AwsCmdbRecordHandlerTest
         handler.readWithConstraint(mockBlockSpiller, request, queryStatusChecker);
 
         verify(mockTableProvider, times(1)).readWithConstraint(nullable(BlockSpiller.class), eq(request), eq(queryStatusChecker));
+    }
+
+    @Test
+    public void readWithConstraint_unknownTable_throwsEntityNotFound()
+    {
+        ReadRecordsRequest request = new ReadRecordsRequest(identity, "catalog",
+                "queryId",
+                new TableName("schema", "missing"),
+                SchemaBuilder.newBuilder().build(),
+                Split.newBuilder(S3SpillLocation.newBuilder()
+                        .withBucket(bucket)
+                        .withSplitId(UUID.randomUUID().toString())
+                        .withQueryId(UUID.randomUUID().toString())
+                        .withIsDirectory(true)
+                        .build(), keyFactory.create()).build(),
+                new Constraints(Collections.EMPTY_MAP, Collections.emptyList(), Collections.emptyList(), DEFAULT_NO_LIMIT, Collections.emptyMap(), null),
+                100_000,
+                100_000);
+        try {
+            handler.readWithConstraint(mockBlockSpiller, request, queryStatusChecker);
+            fail("Expected AthenaConnectorException");
+        }
+        catch (AthenaConnectorException e) {
+            assertEquals(FederationSourceErrorCode.ENTITY_NOT_FOUND_EXCEPTION.toString(), e.getErrorDetails().errorCode());
+        }
     }
 }
